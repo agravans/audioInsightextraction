@@ -34,21 +34,57 @@ class PyannoteAdapter(BaseDiarizationAdapter):
         if self._pipeline is None:
             try:
                 from pyannote.audio import Pipeline
-                logger.info("Loading pyannote diarization pipeline ...")
-                self._pipeline = Pipeline.from_pretrained(
-                    self.MODEL_ID,
-                    use_auth_token=self._hf_token,
-                )
-                logger.info("pyannote pipeline loaded")
+                import os
+
+                # Set ALL known HuggingFace auth env vars — different pyannote/hf_hub
+                # versions look for different ones
+                if self._hf_token:
+                    os.environ["HF_TOKEN"] = self._hf_token
+                    os.environ["HUGGING_FACE_HUB_TOKEN"] = self._hf_token
+                    os.environ["HUGGINGFACE_HUB_TOKEN"] = self._hf_token
+
+                logger.info("Loading pyannote diarization pipeline (token=%s…)…",
+                            self._hf_token[:12] if self._hf_token else "NONE")
+
+                # use_auth_token is deprecated in huggingface_hub >=0.23;
+                # use `token=` instead. Pass both for maximum compat.
+                try:
+                    pipeline = Pipeline.from_pretrained(
+                        self.MODEL_ID,
+                        token=self._hf_token,
+                    )
+                except TypeError:
+                    # Older pyannote.audio uses use_auth_token
+                    pipeline = Pipeline.from_pretrained(
+                        self.MODEL_ID,
+                        use_auth_token=self._hf_token,
+                    )
+
+                if pipeline is None:
+                    raise RuntimeError(
+                        "pyannote returned None for 'pyannote/segmentation-3.0'. "
+                        "Accept BOTH model licenses:\n"
+                        "  1) https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                        "  2) https://huggingface.co/pyannote/segmentation-3.0\n"
+                        "Then restart the backend."
+                    )
+                self._pipeline = pipeline
+                logger.info("pyannote/speaker-diarization-3.1 pipeline loaded OK")
             except ImportError:
                 raise RuntimeError(
-                    "pyannote.audio not installed. Install with: pip install pyannote.audio"
+                    "pyannote.audio not installed. Run: pip install 'pyannote.audio>=3.1'"
                 )
+            except RuntimeError:
+                raise
             except Exception as e:
-                if "401" in str(e) or "403" in str(e):
+                msg = str(e)
+                if any(k in msg for k in ("401", "403", "GatedRepo", "segmentation", "NoneType", "eval")):
                     raise RuntimeError(
-                        f"HuggingFace token rejected for {self.MODEL_ID}. "
-                        "Accept model license at https://huggingface.co/pyannote/speaker-diarization-3.1"
+                        "HuggingFace access error for pyannote models.\n"
+                        "You must accept BOTH model licenses:\n"
+                        "  1) https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                        "  2) https://huggingface.co/pyannote/segmentation-3.0\n"
+                        f"(Original error: {e})"
                     )
                 raise
         return self._pipeline

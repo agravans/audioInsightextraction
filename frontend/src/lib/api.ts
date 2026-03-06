@@ -75,26 +75,28 @@ export interface Utterance {
 export interface TranscriptResponse {
   run_id: string;
   utterances: Utterance[];
-  total_utterances: number;
-  speakers: string[];
-  total_duration_sec?: number;
+  /** backend field name */
+  total_count: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
 }
 
 export interface TopicOut {
-  topic_id: number;
+  topic_id: string;
   label: string;
   keywords: string[];
   utterance_count: number;
-  percentage: number;
+  first_t: number;
+  last_t: number;
 }
 
 export interface TopicWindowOut {
-  window_idx: number;
+  window_id: string;
   t0: number;
   t1: number;
-  dominant_topic_id?: number;
-  topic_counts: Record<string, number>;
-  utterance_count: number;
+  /** topic_id -> utterance count in this window */
+  topics: Record<string, number>;
 }
 
 export interface HighlightOut {
@@ -105,24 +107,22 @@ export interface HighlightOut {
   score_components: {
     turn_rate?: number;
     novelty?: number;
-    sentiment?: number;
+    sentiment_spike?: number;
     safety?: number;
-    information_density?: number;
   };
   reason: string;
   snippet_path?: string;
   snippet_pending?: boolean;
-  utt_id: string;
-  text: string;
-  speaker: string;
+  speaker?: string;
+  text_preview?: string;
 }
 
-export interface SpeakerStats {
-  speaker: string;
+export interface SpeakerMetrics {
+  speaker_id: string;
+  talk_time_sec: number;
   utterance_count: number;
-  word_count: number;
   avg_utterance_sec: number;
-  speaking_ratio: number;
+  turn_count: number;
 }
 
 export interface VadMetrics {
@@ -134,13 +134,12 @@ export interface VadMetrics {
   p95_segment_sec?: number;
 }
 
-export interface CostLineItem {
+export interface CostBreakdownItem {
   stage: string;
-  provider: string;
-  model_id: string;
-  billed_units: number;
-  unit_type: string;
   cost_usd: number;
+  billed_units?: number;
+  billed_unit_type?: string;
+  duration_sec?: number;
 }
 
 export interface InsightsResponse {
@@ -148,9 +147,11 @@ export interface InsightsResponse {
   topics: TopicOut[];
   topic_windows: TopicWindowOut[];
   highlights: HighlightOut[];
-  speakers: SpeakerStats[];
-  vad_metrics: VadMetrics;
-  cost_breakdown: CostLineItem[];
+  speakers: SpeakerMetrics[];
+  vad_metrics?: VadMetrics;
+  cost_breakdown: CostBreakdownItem[];
+  total_cost_usd: number;
+  total_duration_sec: number;
   llm_summary?: string;
 }
 
@@ -302,7 +303,8 @@ export async function cancelRun(runId: string): Promise<void> {
 }
 
 export async function getRunStages(runId: string): Promise<StageEventOut[]> {
-  return apiFetch<StageEventOut[]>(`/runs/${runId}/stages`);
+  // Backend exposes historical stage events at /events (same path used by SSE, but JSON when not streaming)
+  return apiFetch<StageEventOut[]>(`/runs/${runId}/events`);
 }
 
 export async function getRunConfig(
@@ -342,12 +344,14 @@ export async function chatWithRun(
   timeFilterStart?: number,
   timeFilterEnd?: number,
 ): Promise<ChatResponse> {
+  // Backend ChatRequest uses field name "message" (not "query")
   return apiFetch<ChatResponse>(`/runs/${runId}/chat`, {
     method: "POST",
     body: JSON.stringify({
-      query,
-      time_filter_start: timeFilterStart,
-      time_filter_end: timeFilterEnd,
+      message: query,
+      retrieval_params: (timeFilterStart != null || timeFilterEnd != null)
+        ? { time_range: [timeFilterStart ?? 0, timeFilterEnd ?? 99999] }
+        : undefined,
     }),
   });
 }

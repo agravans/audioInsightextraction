@@ -24,13 +24,37 @@ class LocalWhisperAdapter(BaseSttAdapter):
         self._device = device or settings.whisper_device
         self._model = None
 
+    def _resolve_model_path(self) -> str:
+        """
+        Return the model identifier to pass to WhisperModel.
+        Prefers a locally-converted CTranslate2 model (fast, no network required)
+        over downloading from HuggingFace.
+        """
+        import pathlib, os
+        hf_home = pathlib.Path(os.environ.get("HF_HOME", pathlib.Path.home() / ".cache" / "huggingface")) / "hub"
+        # Local-converted path (created by ct2-transformers-converter)
+        local_ct2 = hf_home / f"models--Systran--faster-whisper-{self._model_size}-local" / "snapshots" / "main"
+        if local_ct2.exists() and (local_ct2 / "model.bin").exists():
+            logger.info("Using locally-converted CTranslate2 model at %s", local_ct2)
+            return str(local_ct2)
+        # Standard Systran HuggingFace cache path
+        systran = hf_home / f"models--Systran--faster-whisper-{self._model_size}" / "snapshots"
+        for snap in systran.glob("*"):
+            if (snap / "model.bin").exists():
+                logger.info("Using Systran cached model at %s", snap)
+                return str(snap)
+        # Fallback: let faster-whisper download by model name
+        logger.info("Model not cached locally — will download: %s", self._model_size)
+        return self._model_size
+
     def _load_model(self):
         if self._model is None:
             from faster_whisper import WhisperModel
+            model_path = self._resolve_model_path()
             logger.info("Loading faster-whisper model: %s (device=%s, compute=%s)",
-                        self._model_size, self._device, self._compute_type)
+                        model_path, self._device, self._compute_type)
             self._model = WhisperModel(
-                self._model_size,
+                model_path,
                 device=self._device,
                 compute_type=self._compute_type,
             )

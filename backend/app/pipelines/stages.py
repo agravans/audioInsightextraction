@@ -61,27 +61,34 @@ async def stage_model_download(ctx: "PipelineContext") -> None:
     # Check faster-whisper model (use profile STT model, fall back to settings default)
     try:
         from faster_whisper import WhisperModel
+        import os, pathlib
         profile_stt = ctx.resolved_config.get("stages", {}).get("stt", {})
         model_size = profile_stt.get("model") or ctx.settings.whisper_model_size
-        import os, pathlib
-        # Check if model is already cached (avoids silent long download)
-        cache_dir = pathlib.Path(os.environ.get("HF_HOME", pathlib.Path.home() / ".cache" / "huggingface")) / "hub"
-        model_cached = any(
-            f"faster-whisper-{model_size}" in str(p) for p in cache_dir.glob("models--Systran*")
-        ) if cache_dir.exists() else False
+        hf_home = pathlib.Path(os.environ.get("HF_HOME", pathlib.Path.home() / ".cache" / "huggingface")) / "hub"
+
+        # Check for locally-converted model (fast, no network required)
+        local_ct2 = hf_home / f"models--Systran--faster-whisper-{model_size}-local" / "snapshots" / "main"
+        systran_cache = hf_home / f"models--Systran--faster-whisper-{model_size}"
+        model_cached = (
+            (local_ct2 / "model.bin").exists()
+            or any((snap / "model.bin").exists() for snap in (systran_cache / "snapshots").glob("*") if (systran_cache / "snapshots").exists())
+        )
+
         if model_cached:
             await ctx.emitter.update("model_download", f"Whisper {model_size} model already cached ✓")
         else:
-            await ctx.emitter.update("model_download", f"Downloading Whisper {model_size} model (~{'74MB' if model_size=='base' else '244MB' if model_size=='small' else '1.5GB'}) — this may take a few minutes...")
+            size_hint = {"base": "74MB", "small": "244MB", "medium": "1.5GB", "large": "3GB"}.get(model_size, "?")
+            await ctx.emitter.update("model_download", f"Downloading Whisper {model_size} model (~{size_hint}) from HuggingFace — this may take a few minutes...")
         await ctx.emitter.emit_metrics("model_download", {
             "action": "checking_whisper_model",
             "model": model_size,
             "cached": model_cached,
         })
-        # This triggers download if not cached
+        # Use local path if available, otherwise let faster-whisper download
+        model_path = str(local_ct2) if (local_ct2 / "model.bin").exists() else model_size
         await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: WhisperModel(model_size, device="cpu", compute_type="int8")
+            lambda: WhisperModel(model_path, device="cpu", compute_type="int8")
         )
         await ctx.emitter.update("model_download", f"Whisper {model_size} model ready ✓")
     except ImportError:
@@ -411,11 +418,14 @@ async def stage_stitch_speakers(
     ev = await ctx.emitter.start("stitch_speakers", "Stitching speakers ...")
 
     diar_segs = []
+    diar_error: Optional[str] = None
     if diar_adapter is not None:
         try:
             diar_segs = await diar_adapter.diarize(Path(audio_path))
+            logger.info("Diarization produced %d segments", len(diar_segs))
         except Exception as e:
-            logger.warning("Diarization failed: %s — assigning SPEAKER_00", e)
+            diar_error = str(e)
+            logger.warning("Diarization failed: %s — all utterances will be SPEAKER_00", e)
             diar_segs = []
 
     # Assign speakers to transcript segments
@@ -461,11 +471,20 @@ async def stage_stitch_speakers(
 
     has_diar = len(diar_segs) > 0
     speakers = set(u["speaker"] for u in utterances)
-    await ctx.emitter.succeed(ev, f"{len(utterances)} utterances, {len(speakers)} speaker(s)", metrics={
+    metrics: dict = {
         "utterance_count": len(utterances),
         "speaker_count": len(speakers),
         "diarization_used": has_diar,
-    })
+        "diarization_model": "pyannote/speaker-diarization-3.1" if has_diar else None,
+    }
+    if diar_error:
+        metrics["diarization_error"] = diar_error[:200]
+    msg = f"{len(utterances)} utterances, {len(speakers)} speaker(s)"
+    if diar_error:
+        msg += f" (diarization skipped: {diar_error[:80]})"
+    elif not has_diar:
+        msg += " (no diarization adapter — all assigned SPEAKER_00)"
+    await ctx.emitter.succeed(ev, msg, metrics=metrics)
     return utterances
 
 

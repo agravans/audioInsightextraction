@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -10,6 +11,16 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+
+# ─── Logging setup ────────────────────────────────────────────────────────────
+# Uvicorn configures its own logger; set our app loggers to INFO so we can
+# see worker, pipeline and adapter output in the console.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
+    stream=sys.stdout,
+    force=True,
+)
 
 from app.api.configs import router as configs_router
 from app.api.keys import router as keys_router

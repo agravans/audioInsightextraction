@@ -58,5 +58,6 @@ click>=8.1,<9.0
 pytest>=8.3,<9.0
 pytest-asyncio>=0.24,<0.26
 
-# ─── Optional: pyannote diarization (requires HF token + license acceptance) ──
-# pyannote.audio>=3.3,<4.0
+# ─── Speaker Diarization (requires HF token + license acceptance at) ──────────
+# https://huggingface.co/pyannote/speaker-diarization-3.1
+pyannote.audio>=3.3,<4.0

@@ -28,13 +28,27 @@ export function TranscriptTab({ runId, enabled }: Props) {
   const [search, setSearch] = useState("");
   const [filterSpeaker, setFilterSpeaker] = useState<string | null>(null);
 
+  // Derive unique speakers from utterances since the transcript endpoint doesn't return a speakers list
+  const speakers = useMemo(() => {
+    if (!data?.utterances) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const u of data.utterances) {
+      if (u.speaker && !seen.has(u.speaker)) {
+        seen.add(u.speaker);
+        result.push(u.speaker);
+      }
+    }
+    return result;
+  }, [data?.utterances]);
+
   const speakerColorMap = useMemo(() => {
     const map = new Map<string, string>();
-    (data?.speakers ?? []).forEach((s, i) => {
+    speakers.forEach((s, i) => {
       map.set(s, SPEAKER_COLORS[i % SPEAKER_COLORS.length]);
     });
     return map;
-  }, [data?.speakers]);
+  }, [speakers]);
 
   const filtered = useMemo(() => {
     if (!data?.utterances) return [];
@@ -76,9 +90,9 @@ export function TranscriptTab({ runId, enabled }: Props) {
             className="cursor-pointer"
             onClick={() => setFilterSpeaker(null)}
           >
-            All ({data.total_utterances})
+            All ({data.total_count})
           </Badge>
-          {data.speakers.map((s) => (
+          {speakers.map((s) => (
             <Badge
               key={s}
               className={`cursor-pointer ${filterSpeaker === s ? speakerColorMap.get(s) : "bg-gray-100 text-gray-700"}`}
@@ -92,8 +106,7 @@ export function TranscriptTab({ runId, enabled }: Props) {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Showing {filtered.length} of {data.total_utterances} utterances
-        {data.total_duration_sec && ` · ${Math.round(data.total_duration_sec / 60)} min total`}
+        Showing {filtered.length} of {data.total_count} utterances
       </p>
 
       {/* Transcript */}

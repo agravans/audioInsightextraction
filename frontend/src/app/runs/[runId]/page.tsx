@@ -16,8 +16,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cancelRun, getRun, Run, formatDuration, formatCost } from "@/lib/api";
-import { useRunProgress } from "@/lib/hooks";
+import { cancelRun, getRun, getRunStages, Run, StageEventOut, formatDuration, formatCost } from "@/lib/api";
+import { useRunProgress, StageProgress } from "@/lib/hooks";
 import { ProgressTab } from "@/components/run/ProgressTab";
 import { TranscriptTab } from "@/components/run/TranscriptTab";
 import { InsightsTab } from "@/components/run/InsightsTab";
@@ -44,17 +44,47 @@ export default function RunDetailPage({
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("progress");
   const [cancelling, setCancelling] = useState(false);
+  // Historical stages loaded from DB for completed/failed/cancelled runs
+  const [historicalStages, setHistoricalStages] = useState<StageProgress[]>([]);
 
   // Keep SSE open while the run is active OR cancelling (worker may not have stopped yet)
   const isActive = run?.status === "queued" || run?.status === "running" || run?.status === "cancelling";
   const isCancelling = run?.status === "cancelling";
   const isComplete = run?.status === "succeeded";
 
-  const { stages, runStatus } = useRunProgress(isActive ? runId : null);
+  const { stages: liveStages, runStatus } = useRunProgress(isActive ? runId : null);
+
+  // For finished runs, use historical stages from the DB; for live runs use SSE stages
+  const stages: StageProgress[] = isActive
+    ? liveStages
+    : (liveStages.length > 0 ? liveStages : historicalStages);
 
   useEffect(() => {
     loadRun();
   }, [runId]);
+
+  // Load historical stage data from DB for runs that are already done
+  useEffect(() => {
+    if (!run) return;
+    const isDone = run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+    if (!isDone) return;
+    // Only fetch if we don't already have live SSE data for this run
+    if (liveStages.length > 0) return;
+    getRunStages(runId)
+      .then((events: StageEventOut[]) => {
+        const mapped: StageProgress[] = events.map((e) => ({
+          stageName: e.stage_name,
+          status: e.status as StageProgress["status"],
+          message: e.message,
+          metrics: e.metrics ?? undefined,
+          costUsd: e.cost_usd ?? undefined,
+          durationSec: e.duration_sec ?? undefined,
+          seq: e.seq,
+        }));
+        setHistoricalStages(mapped);
+      })
+      .catch(() => { /* ignore */ });
+  }, [run?.status, runId, liveStages.length]);
 
   // Update run when SSE status changes
   useEffect(() => {

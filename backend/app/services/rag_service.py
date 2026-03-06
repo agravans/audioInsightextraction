@@ -57,11 +57,11 @@ class RagService:
         from app.adapters.factory import build_embed_adapter
         embed_adapter = await build_embed_adapter(resolved_config, self._db)
 
-        # Encode query
-        query_vec = await embed_adapter.encode_batch([query])  # (1, D)
-        query_vec = np.asarray(query_vec, dtype=np.float32)
+        # Encode query — adapter uses .embed(texts) → list[list[float]]
+        query_vecs = await embed_adapter.embed([query])  # list of 1 vector
+        query_vec = np.asarray(query_vecs, dtype=np.float32)  # shape (1, D)
 
-        # Load FAISS index
+        # Load FAISS index — path is stored in meta (supports both old and new layouts)
         try:
             import faiss
         except ImportError:
@@ -71,37 +71,88 @@ class RagService:
                 model_used="none",
             )
 
-        faiss_path = get_artifact_path(run_id, "faiss_index.bin")
+        # Resolve FAISS index path: prefer meta-stored path, fall back to legacy name
+        artifacts_dir = get_run_artifacts_dir(run_id)
+        raw_index_path = index_meta.get("index_path", "")
+        if raw_index_path:
+            # index_path may be relative to the backend working dir or absolute
+            faiss_path = Path(raw_index_path)
+            if not faiss_path.is_absolute():
+                from app.core.settings import get_settings
+                faiss_path = Path(get_settings().artifacts_dir).parent / raw_index_path
+            if not faiss_path.exists():
+                faiss_path = artifacts_dir / "index" / "faiss.index"
+        else:
+            faiss_path = artifacts_dir / "faiss_index.bin"
+            if not faiss_path.exists():
+                faiss_path = artifacts_dir / "index" / "faiss.index"
+
         if not faiss_path.exists():
             return ChatResponseOut(
-                answer="FAISS index file missing.",
+                answer=f"FAISS index file not found (tried {faiss_path}). Please re-run the pipeline.",
                 citations=[],
                 model_used="none",
             )
 
         index = faiss.read_index(str(faiss_path))
-        n_search = min(top_k * 3, index.ntotal)  # over-fetch then filter
+        n_search = min(top_k * 3, max(index.ntotal, 1))
         D, I = index.search(query_vec, n_search)
 
-        # Load utterances
-        utterances_path = get_run_artifacts_dir(run_id) / "utterances.jsonl"
-        utterances: list[dict] = []
-        if utterances_path.exists():
-            with open(utterances_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if line:
-                        utterances.append(json.loads(line))
+        # Load lookup table: maps int index -> utterance dict
+        # Format: {str(int): utt_dict}  (from index/lookup.json)
+        raw_lookup_path = index_meta.get("lookup_path", "")
+        if raw_lookup_path:
+            lookup_path = Path(raw_lookup_path)
+            if not lookup_path.is_absolute():
+                from app.core.settings import get_settings
+                lookup_path = Path(get_settings().artifacts_dir).parent / raw_lookup_path
+            if not lookup_path.exists():
+                lookup_path = artifacts_dir / "index" / "lookup.json"
+        else:
+            lookup_path = artifacts_dir / "index" / "lookup.json"
 
-        # Map index IDs to utterances (index ID == utterance position)
-        id_map: list[str] = index_meta.get("utt_ids", [])
+        lookup: dict[str, dict] = {}
+        if lookup_path.exists():
+            with open(lookup_path) as f:
+                raw_lookup = json.load(f)
+            # Could be {str_int: utt_dict} or {str_int: utt_id_str} (legacy)
+            for k, v in raw_lookup.items():
+                if isinstance(v, dict):
+                    lookup[k] = v
+                else:
+                    # Legacy: value is just a utt_id string — load utterances as fallback
+                    lookup[k] = {"utt_id": v}
+
+        # If lookup is missing, fall back to utt_ids list in meta
+        if not lookup:
+            utt_ids_list: list[str] = index_meta.get("utt_ids", [])
+            for i, uid in enumerate(utt_ids_list):
+                lookup[str(i)] = {"utt_id": uid}
+
+        # Load utterances for lookup fallback (when lookup only has utt_id strings)
+        utterances_by_id: dict[str, dict] = {}
+        has_partial = any(len(v) == 1 and "utt_id" in v for v in lookup.values())
+        if has_partial:
+            utterances_path = artifacts_dir / "utterances.jsonl"
+            if utterances_path.exists():
+                with open(utterances_path) as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            u = json.loads(line)
+                            utterances_by_id[u.get("utt_id", "")] = u
+            # Enrich partial lookup entries
+            for k, v in lookup.items():
+                if len(v) == 1 and "utt_id" in v:
+                    full = utterances_by_id.get(v["utt_id"])
+                    if full:
+                        lookup[k] = full
+
         retrieved: list[dict] = []
-        for rank, idx in enumerate(I[0]):
-            if idx < 0 or idx >= len(id_map):
+        for idx in I[0]:
+            if idx < 0:
                 continue
-            utt_id = id_map[idx]
-            # Find utterance by utt_id
-            utt = next((u for u in utterances if u.get("utt_id") == utt_id), None)
+            utt = lookup.get(str(int(idx)))
             if utt is None:
                 continue
 
@@ -159,12 +210,12 @@ class RagService:
                 max_tokens=1024,
             )
             answer = response.content
-            tokens_used = response.tokens_used
+            total_tokens = response.input_tokens + response.output_tokens
+            tokens_used = total_tokens if total_tokens > 0 else None
             if tokens_used:
-                from app.services.config_loader import get_pricing
-                pricing = get_pricing()
+                from app.services.config_loader import load_pricing
+                pricing = load_pricing()
                 provider_pricing = pricing.get("llm", {})
-                # Rough cost estimate
                 model_pricing = provider_pricing.get(
                     getattr(llm, "model_id", "gpt-4o-mini"), {}
                 )

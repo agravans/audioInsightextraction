@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, XCircle, Loader2, Clock, SkipForward, AlertTriangle, ExternalLink } from "lucide-react";
+import { CheckCircle2, XCircle, Loader2, Clock, SkipForward, AlertTriangle, ExternalLink, Cpu } from "lucide-react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -110,12 +110,13 @@ function matchHints(stages: StageProgress[], runError?: string): Hint[] {
   return KNOWN_HINTS.filter((h) => h.test(allMessages));
 }
 
-function StageIcon({ status }: { status: StageProgress["status"] }) {
-  if (status === "succeeded") return <CheckCircle2 className="w-5 h-5 text-green-500" />;
-  if (status === "failed") return <XCircle className="w-5 h-5 text-red-500" />;
+function StageIcon({ status }: { status: StageProgress["status"] | "pending" }) {
+  if (status === "succeeded") return <CheckCircle2 className="w-5 h-5 text-green-500 fill-green-100" />;
+  if (status === "failed") return <XCircle className="w-5 h-5 text-red-500 fill-red-100" />;
   if (status === "started") return <Loader2 className="w-5 h-5 text-blue-500 animate-spin" />;
   if (status === "skipped") return <SkipForward className="w-5 h-5 text-gray-400" />;
-  return <div className="w-5 h-5 rounded-full border-2 border-gray-300" />;
+  // pending — hollow circle
+  return <div className="w-5 h-5 rounded-full border-2 border-gray-300 bg-white" />;
 }
 
 function MetricBadge({ label, value }: { label: string; value: unknown }) {
@@ -132,6 +133,122 @@ function MetricBadge({ label, value }: { label: string; value: unknown }) {
     </Badge>
   );
 }
+
+// ─── Model info extraction ──────────────────────────────────────────────────
+interface ModelInfo {
+  role: string;
+  provider: string;
+  model: string;
+  note?: string;
+}
+
+function extractModels(stages: StageProgress[]): ModelInfo[] {
+  const byName = new Map(stages.map((s) => [s.stageName, s]));
+  const models: ModelInfo[] = [];
+
+  const asr = byName.get("asr_transcribe");
+  if (asr?.metrics) {
+    models.push({
+      role: "Transcription (ASR)",
+      provider: String(asr.metrics.provider ?? "local"),
+      model: String(asr.metrics.model_id ?? "faster-whisper"),
+      note: asr.metrics.billed_minutes
+        ? `${Number(asr.metrics.billed_minutes).toFixed(1)} min billed`
+        : undefined,
+    });
+  }
+
+  const stitch = byName.get("stitch_speakers");
+  if (stitch?.metrics) {
+    const used = stitch.metrics.diarization_used;
+    models.push({
+      role: "Speaker Diarization",
+      provider: used ? "HuggingFace" : "—",
+      model: used ? "pyannote/speaker-diarization-3.1" : "skipped (no HF token)",
+      note: used ? `${stitch.metrics.speaker_count} speaker(s)` : undefined,
+    });
+  }
+
+  const emb = byName.get("embeddings_compute");
+  if (emb?.metrics) {
+    models.push({
+      role: "Embeddings",
+      provider: "local (sentence-transformers)",
+      model: String(emb.metrics.model_id ?? "all-MiniLM-L6-v2"),
+      note: emb.metrics.dims ? `${emb.metrics.dims}d` : undefined,
+    });
+  }
+
+  const safety = byName.get("safety_moderation");
+  if (safety?.metrics) {
+    const enabled = safety.metrics.safety_enabled;
+    models.push({
+      role: "Safety / Moderation",
+      provider: String(safety.metrics.provider ?? "stub"),
+      model: enabled ? "openai/omni-moderation" : "stub (disabled)",
+    });
+  }
+
+  const insights = byName.get("llm_insights");
+  if (insights?.metrics) {
+    models.push({
+      role: "LLM Insights",
+      provider: insights.metrics.llm_provider ? String(insights.metrics.llm_provider) : "local (Ollama)",
+      model: insights.metrics.llm_model
+        ? String(insights.metrics.llm_model)
+        : "deepseek-r1:1.5b",
+      note: insights.metrics.input_tokens
+        ? `${insights.metrics.input_tokens} in / ${insights.metrics.output_tokens ?? "?"} out tokens`
+        : undefined,
+    });
+  }
+
+  // RAG chat embedding (same model as compute step)
+  const vecIdx = byName.get("build_vector_index");
+  if (vecIdx?.metrics && !emb?.metrics) {
+    models.push({
+      role: "RAG Embeddings",
+      provider: "local",
+      model: String(vecIdx.metrics.model_id ?? "all-MiniLM-L6-v2"),
+    });
+  }
+
+  return models;
+}
+
+function ModelsUsedCard({ stages }: { stages: StageProgress[] }) {
+  const models = extractModels(stages);
+  if (models.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2">
+          <Cpu className="w-4 h-4 text-purple-500" />
+          Models Used
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="divide-y">
+          {models.map((m) => (
+            <div key={m.role} className="py-2 first:pt-0 last:pb-0 grid grid-cols-[140px_1fr] gap-2 items-start">
+              <span className="text-xs font-medium text-muted-foreground">{m.role}</span>
+              <div>
+                <span className="text-sm font-mono font-medium text-gray-800">{m.model}</span>
+                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <Badge variant="outline" className="text-xs px-1.5 py-0 h-4">{m.provider}</Badge>
+                  {m.note && (
+                    <span className="text-xs text-muted-foreground">{m.note}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 
 interface Props {
   runId: string;
@@ -272,19 +389,28 @@ export function ProgressTab({ run, stages }: Props) {
           <CardTitle className="text-base">Stage Timeline</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-3">
-            {STAGE_ORDER.map((stageName) => {
+          <div className="space-y-0">
+            {STAGE_ORDER.map((stageName, idx) => {
               const stage = stageMap.get(stageName);
               const label = STAGE_LABELS[stageName] || stageName;
-              const status = stage?.status ?? ("pending" as StageProgress["status"]);
+              const status = stage?.status ?? ("pending" as const);
+              const isLast = idx === STAGE_ORDER.length - 1;
 
               return (
-                <div key={stageName} className="flex items-start gap-3">
-                  <div className="mt-0.5">
-                    <StageIcon status={status} />
+                <div key={stageName} className="flex gap-3">
+                  {/* Icon column with connecting line */}
+                  <div className="flex flex-col items-center">
+                    <div className="mt-1">
+                      <StageIcon status={status} />
+                    </div>
+                    {!isLast && (
+                      <div className={`w-0.5 flex-1 my-0.5 min-h-[12px] ${
+                        status === "succeeded" ? "bg-green-300" : "bg-gray-200"
+                      }`} />
+                    )}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex-1 min-w-0 pb-3">
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
                       <span
                         className={`text-sm font-medium ${
                           status === "succeeded"
@@ -335,15 +461,16 @@ export function ProgressTab({ run, stages }: Props) {
               );
             })}
 
+
             {/* Extra stages not in our known list */}
             {stages
               .filter((s) => !STAGE_ORDER.includes(s.stageName))
               .map((s) => (
-                <div key={s.stageName} className="flex items-start gap-3">
-                  <div className="mt-0.5">
-                    <StageIcon status={s.status} />
+                <div key={s.stageName} className="flex gap-3">
+                  <div className="flex flex-col items-center">
+                    <div className="mt-1"><StageIcon status={s.status} /></div>
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 pb-3 pt-1">
                     <span className="text-sm font-medium">{s.stageName}</span>
                     {s.message && (
                       <p className={`text-xs mt-0.5 ${s.status === "failed" ? "text-red-600 font-mono" : "text-muted-foreground"}`}>
@@ -356,6 +483,9 @@ export function ProgressTab({ run, stages }: Props) {
           </div>
         </CardContent>
       </Card>
+
+      {/* ── Models Used (shown for completed runs with stage data) ── */}
+      {stages.length > 0 && <ModelsUsedCard stages={stages} />}
 
       {/* ── Live log note for running / cancelling jobs ── */}
       {(isRunning || isCancelling) && (

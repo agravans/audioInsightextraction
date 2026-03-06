@@ -4,7 +4,7 @@ import { Loader2, TrendingUp, Star, Users, Zap } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useInsights } from "@/lib/hooks";
-import { formatTimestamp, formatCost } from "@/lib/api";
+import { formatTimestamp, formatCost, formatDuration } from "@/lib/api";
 import {
   BarChart,
   Bar,
@@ -41,13 +41,13 @@ export function InsightsTab({ runId, enabled }: Props) {
   if (error) return <p className="text-red-500 text-center py-12">{error}</p>;
   if (!data) return null;
 
-  // Build topic trend data
+  // Build topic trend data — windows use w.topics (topic_id -> count)
   const trendData = data.topic_windows.map((w) => ({
     label: formatTimestamp(w.t0),
     ...Object.fromEntries(
       data.topics
         .slice(0, 5)
-        .map((t) => [t.label.slice(0, 20), w.topic_counts[String(t.topic_id)] ?? 0])
+        .map((t) => [t.label.slice(0, 20), w.topics[String(t.topic_id)] ?? 0])
     ),
   }));
 
@@ -57,10 +57,13 @@ export function InsightsTab({ runId, enabled }: Props) {
     color: CHART_COLORS[i % CHART_COLORS.length],
   }));
 
+  // Compute speaking ratio from talk_time_sec
+  const totalTalkTime = data.speakers.reduce((s, sp) => s + sp.talk_time_sec, 0) || 1;
   const speakerData = data.speakers.map((s) => ({
-    name: s.speaker,
-    words: s.word_count,
+    name: s.speaker_id,
+    talk_min: Math.round(s.talk_time_sec / 60 * 10) / 10,
     utterances: s.utterance_count,
+    ratio: s.talk_time_sec / totalTalkTime,
   }));
 
   return (
@@ -209,18 +212,18 @@ export function InsightsTab({ runId, enabled }: Props) {
                   <BarChart data={speakerData} layout="vertical" margin={{ left: 10 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" tick={{ fontSize: 11 }} />
-                    <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={70} />
+                    <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={80} />
                     <Tooltip />
-                    <Bar dataKey="words" fill="#3b82f6" name="Words" />
+                    <Bar dataKey="utterances" fill="#3b82f6" name="Utterances" />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
               <div className="space-y-1 mt-2">
                 {data.speakers.map((s) => (
-                  <div key={s.speaker} className="flex justify-between text-xs">
-                    <span className="font-medium">{s.speaker}</span>
+                  <div key={s.speaker_id} className="flex justify-between text-xs">
+                    <span className="font-medium">{s.speaker_id}</span>
                     <span className="text-muted-foreground">
-                      {(s.speaking_ratio * 100).toFixed(0)}% · {s.word_count} words
+                      {((s.talk_time_sec / totalTalkTime) * 100).toFixed(0)}% · {formatDuration(s.talk_time_sec)}
                     </span>
                   </div>
                 ))}
@@ -292,7 +295,7 @@ export function InsightsTab({ runId, enabled }: Props) {
                         {h.speaker}
                       </Badge>
                     </div>
-                    <p className="text-sm">{h.text}</p>
+                    <p className="text-sm">{h.text_preview}</p>
                     {h.reason && (
                       <p className="text-xs text-muted-foreground mt-1">{h.reason}</p>
                     )}
@@ -317,15 +320,15 @@ export function InsightsTab({ runId, enabled }: Props) {
       {data.cost_breakdown.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">Cost Breakdown</CardTitle>
+            <CardTitle className="text-base">Cost &amp; Duration Breakdown</CardTitle>
           </CardHeader>
           <CardContent>
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-muted-foreground border-b">
                   <th className="text-left py-1">Stage</th>
-                  <th className="text-left">Provider</th>
                   <th className="text-right">Units</th>
+                  <th className="text-right">Duration</th>
                   <th className="text-right">Cost</th>
                 </tr>
               </thead>
@@ -333,9 +336,13 @@ export function InsightsTab({ runId, enabled }: Props) {
                 {data.cost_breakdown.map((item, i) => (
                   <tr key={i} className="border-b last:border-0">
                     <td className="py-1.5">{item.stage}</td>
-                    <td className="text-muted-foreground">{item.provider}</td>
-                    <td className="text-right font-mono">
-                      {item.billed_units.toFixed(2)} {item.unit_type}
+                    <td className="text-right font-mono text-xs text-muted-foreground">
+                      {item.billed_units != null
+                        ? `${item.billed_units.toFixed(2)} ${item.billed_unit_type ?? ""}`
+                        : "—"}
+                    </td>
+                    <td className="text-right font-mono text-xs text-muted-foreground">
+                      {item.duration_sec != null ? formatDuration(item.duration_sec) : "—"}
                     </td>
                     <td className="text-right font-mono">{formatCost(item.cost_usd)}</td>
                   </tr>
@@ -343,7 +350,7 @@ export function InsightsTab({ runId, enabled }: Props) {
                 <tr className="font-semibold">
                   <td colSpan={3} className="pt-2">Total</td>
                   <td className="text-right font-mono">
-                    {formatCost(data.cost_breakdown.reduce((s, i) => s + i.cost_usd, 0))}
+                    {formatCost(data.total_cost_usd)}
                   </td>
                 </tr>
               </tbody>
