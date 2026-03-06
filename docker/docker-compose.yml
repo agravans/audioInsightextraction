@@ -1,0 +1,93 @@
+version: "3.9"
+
+services:
+  # ─── Backend ────────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../docker/Dockerfile.backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../artifacts:/app/artifacts
+      - ../data:/app/data
+      - backend-models:/app/.cache
+    env_file:
+      - ../.env
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/audio_intelligence.db
+      - ARTIFACTS_DIR=/app/artifacts
+      - WORKER_IN_PROCESS=false
+    depends_on:
+      - redis
+    networks:
+      - ais_net
+    restart: unless-stopped
+
+  # ─── Celery Worker ─────────────────────────────────────────────────────────
+  worker:
+    build:
+      context: ../backend
+      dockerfile: ../docker/Dockerfile.backend
+    command: celery -A app.workers.celery_worker worker --loglevel=info --concurrency=2
+    volumes:
+      - ../artifacts:/app/artifacts
+      - ../data:/app/data
+      - backend-models:/app/.cache
+    env_file:
+      - ../.env
+    environment:
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/audio_intelligence.db
+      - ARTIFACTS_DIR=/app/artifacts
+      - CELERY_BROKER_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+    networks:
+      - ais_net
+    restart: unless-stopped
+
+  # ─── Frontend ───────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    networks:
+      - ais_net
+    restart: unless-stopped
+
+  # ─── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - ais_net
+    restart: unless-stopped
+
+  # ─── Ollama (optional local LLM) ────────────────────────────────────────────
+  # Uncomment to run Ollama in Docker (requires GPU pass-through for performance)
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama-data:/root/.ollama
+  #   networks:
+  #     - ais_net
+  #   restart: unless-stopped
+
+volumes:
+  redis-data:
+  backend-models:
+
+networks:
+  ais_net:
+    driver: bridge

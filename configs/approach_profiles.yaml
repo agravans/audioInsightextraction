@@ -1,0 +1,169 @@
+# approach_profiles.yaml — Audio Intelligence Studio approach profiles A–E
+# Each profile defines which adapters and models are used for each pipeline task.
+
+profiles:
+  A:
+    id: A
+    name: "100% Local"
+    description: "Fully air-gapped. All processing runs on your machine. No API calls, no data leaves your device. Requires Ollama + faster-whisper models downloaded."
+    icon: "🖥️"
+    color: "#22c55e"
+    estimated_cost_per_hour_usd: 0.00
+    stages:
+      stt:
+        provider: local
+        adapter: LocalWhisperAdapter
+        model: base
+      diarization:
+        provider: local
+        adapter: PyannoteAdapter
+        optional: true
+      embeddings:
+        provider: local
+        adapter: SentenceTransformersAdapter
+        model: all-MiniLM-L6-v2
+      llm:
+        provider: local
+        adapter: OllamaChatAdapter
+        model: deepseek-r1:1.5b
+      safety:
+        provider: stub
+        adapter: SafetyAdapterStub
+    auto_fallback: false
+    notes: "Safety scoring uses zero-score stub (no API key needed). LLM insights require Ollama running with deepseek-r1:1.5b."
+
+  B:
+    id: B
+    name: "Local STT + API LLM"
+    description: "Transcription runs locally (fast, free), LLM insights use OpenAI for higher quality. Best balance for most users."
+    icon: "⚡"
+    color: "#3b82f6"
+    estimated_cost_per_hour_usd: 0.08
+    stages:
+      stt:
+        provider: local
+        adapter: LocalWhisperAdapter
+        model: base
+      diarization:
+        provider: local
+        adapter: PyannoteAdapter
+        optional: true
+      embeddings:
+        provider: local
+        adapter: SentenceTransformersAdapter
+        model: all-MiniLM-L6-v2
+      llm:
+        provider: openai
+        adapter: OpenAIChatAdapter
+        model: gpt-4o-mini
+        requires_key: openai
+      safety:
+        provider: openai
+        adapter: OpenAIModerationAdapter
+        model: omni-moderation-latest
+        requires_key: openai
+        fallback_to_stub: true
+    auto_fallback: true
+    notes: "Falls back to local LLM if OpenAI key missing. Safety moderation requires OpenAI key or shows zero-score stub."
+
+  C:
+    id: C
+    name: "API STT + Local LLM"
+    description: "Deepgram/AssemblyAI for highest-quality transcription, Ollama for private LLM inference. Good for accuracy-sensitive use cases."
+    icon: "🎯"
+    color: "#8b5cf6"
+    estimated_cost_per_hour_usd: 0.25
+    stages:
+      stt:
+        provider: deepgram
+        adapter: DeepgramSttAdapter
+        model: nova-2-general
+        requires_key: deepgram
+        fallback_adapter: LocalWhisperAdapter
+        fallback_model: base
+      diarization:
+        provider: local
+        adapter: PyannoteAdapter
+        optional: true
+      embeddings:
+        provider: local
+        adapter: SentenceTransformersAdapter
+        model: all-MiniLM-L6-v2
+      llm:
+        provider: local
+        adapter: OllamaChatAdapter
+        model: deepseek-r1:1.5b
+      safety:
+        provider: stub
+        adapter: SafetyAdapterStub
+    auto_fallback: true
+    notes: "Falls back to local Whisper if Deepgram key missing."
+
+  D:
+    id: D
+    name: "100% API"
+    description: "Best quality, highest cost. OpenAI Whisper + GPT-4o + moderation. Fully cloud-powered for production use cases."
+    icon: "☁️"
+    color: "#f59e0b"
+    estimated_cost_per_hour_usd: 0.90
+    stages:
+      stt:
+        provider: openai
+        adapter: OpenAISttAdapter
+        model: whisper-1
+        requires_key: openai
+        fallback_adapter: LocalWhisperAdapter
+        fallback_model: base
+      diarization:
+        provider: local
+        adapter: PyannoteAdapter
+        optional: true
+      embeddings:
+        provider: local
+        adapter: SentenceTransformersAdapter
+        model: all-MiniLM-L6-v2
+      llm:
+        provider: openai
+        adapter: OpenAIChatAdapter
+        model: gpt-4o
+        requires_key: openai
+      safety:
+        provider: openai
+        adapter: OpenAIModerationAdapter
+        model: omni-moderation-latest
+        requires_key: openai
+        fallback_to_stub: true
+    auto_fallback: true
+    notes: "Falls back to local models if API keys missing."
+
+  E:
+    id: E
+    name: "Selective Transcription"
+    description: "Transcribe only high-energy voice segments (VAD + heuristic selection). Best for long recordings. Cost and time estimates only — pipeline execution pending."
+    icon: "✂️"
+    color: "#64748b"
+    estimated_cost_per_hour_usd: 0.15
+    stages:
+      stt:
+        provider: local
+        adapter: LocalWhisperAdapter
+        model: base
+      diarization:
+        provider: local
+        adapter: PyannoteAdapter
+        optional: true
+      embeddings:
+        provider: local
+        adapter: SentenceTransformersAdapter
+        model: all-MiniLM-L6-v2
+      llm:
+        provider: local
+        adapter: OllamaChatAdapter
+        model: deepseek-r1:1.5b
+      safety:
+        provider: stub
+        adapter: SafetyAdapterStub
+    vad_only_mode: true
+    auto_fallback: false
+    status: stub
+    notes: "Pipeline execution not yet implemented. Cost estimate works. Uses faster Whisper base model on speech-only segments."

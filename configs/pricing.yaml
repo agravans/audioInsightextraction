@@ -1,0 +1,79 @@
+# pricing.yaml — Cost model for Audio Intelligence Studio
+# All prices in USD. Sources: provider pricing pages as of 2025-01.
+# Actual costs may vary; use for estimation only.
+
+version: "2025-01"
+
+stt:
+  local_whisper:
+    cost_per_minute: 0.0000
+    notes: "Local compute only (electricity not counted)"
+  openai_whisper:
+    model: whisper-1
+    cost_per_minute: 0.0060
+    notes: "Billed per second, rounded up to nearest second"
+  deepgram_nova2:
+    model: nova-2-general
+    cost_per_minute: 0.0043
+    notes: "Deepgram Nova-2, pre-recorded audio"
+  assemblyai_best:
+    model: best
+    cost_per_minute: 0.0065
+    notes: "AssemblyAI best model, per minute"
+  assemblyai_nano:
+    model: nano
+    cost_per_minute: 0.0020
+    notes: "AssemblyAI nano model, per minute"
+
+llm:
+  local_ollama:
+    cost_per_1k_tokens_input: 0.0000
+    cost_per_1k_tokens_output: 0.0000
+    notes: "Local compute only"
+  openai_gpt4o_mini:
+    model: gpt-4o-mini
+    cost_per_1k_tokens_input: 0.000150
+    cost_per_1k_tokens_output: 0.000600
+    notes: "OpenAI GPT-4o mini"
+  openai_gpt4o:
+    model: gpt-4o
+    cost_per_1k_tokens_input: 0.002500
+    cost_per_1k_tokens_output: 0.010000
+    notes: "OpenAI GPT-4o"
+
+embeddings:
+  local_sentence_transformers:
+    model: all-MiniLM-L6-v2
+    cost_per_1k_embeddings: 0.0000
+    dims: 384
+    notes: "Local compute only"
+  local_ollama_nomic:
+    model: nomic-embed-text
+    cost_per_1k_embeddings: 0.0000
+    dims: 768
+    notes: "Local Ollama"
+
+safety_moderation:
+  stub:
+    cost_per_1k_items: 0.0000
+    notes: "Zero-score stub, no API call"
+  openai_moderation:
+    model: omni-moderation-latest
+    cost_per_1k_items: 0.0000
+    notes: "OpenAI moderation API is free (as of 2025)"
+
+diarization:
+  local_pyannote:
+    cost_per_minute: 0.0000
+    notes: "Local compute only; requires HF token + license"
+
+# Used for display / estimation
+overhead:
+  download_per_gb: 0.00
+  storage_per_gb_month: 0.00
+  compute_overhead_multiplier: 1.0
+
+# VAD savings context
+vad:
+  typical_speech_ratio: 0.55
+  description: "On average ~55% of raw audio is speech; VAD saves the rest from billed ASR minutes"

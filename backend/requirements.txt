@@ -1,0 +1,62 @@
+# ─── Web Framework ────────────────────────────────────────────────────────────
+fastapi>=0.115,<0.116
+uvicorn[standard]>=0.32,<0.34
+sse-starlette>=2.1,<2.2
+python-multipart>=0.0.19,<0.1
+aiofiles>=24.1,<25
+httpx>=0.27,<0.28        # openai requires <0.28; this resolves the conflict
+
+# ─── Database ─────────────────────────────────────────────────────────────────
+sqlalchemy[asyncio]>=2.0,<2.1
+aiosqlite>=0.20,<0.22
+alembic>=1.14,<2.0
+
+# ─── Validation & Settings ────────────────────────────────────────────────────
+pydantic>=2.10,<3.0
+pydantic-settings>=2.7,<3.0
+
+# ─── Security ─────────────────────────────────────────────────────────────────
+cryptography>=44.0,<45
+
+# ─── Audio Processing ─────────────────────────────────────────────────────────
+yt-dlp>=2024.12.23
+
+# faster-whisper (ctranslate2 wheels exist for Python 3.11)
+faster-whisper>=1.0,<2.0
+
+# torch + torchaudio for silero-vad  (silero loaded via torch.hub, no separate pip package)
+torch>=2.2,<2.3
+torchaudio>=2.2,<2.3
+
+# ─── ML / NLP ─────────────────────────────────────────────────────────────────
+sentence-transformers>=3.0,<4.0
+numpy>=1.26,<2.0         # keep <2 for compatibility with bertopic/umap/hdbscan
+scipy>=1.13,<2.0
+scikit-learn>=1.5,<2.0
+
+# BERTopic stack (pinned ranges tested on macOS ARM64)
+bertopic>=0.16,<0.17
+umap-learn>=0.5.6,<0.6
+hdbscan>=0.8.38,<0.9
+
+# ─── Vector Store ─────────────────────────────────────────────────────────────
+faiss-cpu>=1.8,<2.0
+
+# ─── LLM / API Clients ────────────────────────────────────────────────────────
+openai>=1.50,<2.0        # requires httpx>=0.23,<0.28 → satisfied by httpx<0.28
+ollama>=0.3,<0.5
+
+# ─── Utilities ────────────────────────────────────────────────────────────────
+python-ulid>=3.0,<4.0
+pyyaml>=6.0,<7.0
+python-dotenv>=1.0,<2.0
+structlog>=24.0,<25.0
+rich>=13.0,<14.0
+click>=8.1,<9.0
+
+# ─── Testing ──────────────────────────────────────────────────────────────────
+pytest>=8.3,<9.0
+pytest-asyncio>=0.24,<0.26
+
+# ─── Optional: pyannote diarization (requires HF token + license acceptance) ──
+# pyannote.audio>=3.3,<4.0

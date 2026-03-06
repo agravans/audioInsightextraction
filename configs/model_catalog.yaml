@@ -1,0 +1,183 @@
+# model_catalog.yaml — Available model options per task
+# Used by GET /configs to populate frontend selectors.
+
+version: "2025-01"
+
+stt:
+  - id: local_whisper_tiny
+    provider: local
+    adapter: LocalWhisperAdapter
+    model: tiny
+    label: "Whisper Tiny (local)"
+    description: "39M params. Fastest, least accurate. ~32x real-time."
+    requires_key: null
+    estimated_wer: 0.20
+    speed_rtf: 0.03
+
+  - id: local_whisper_base
+    provider: local
+    adapter: LocalWhisperAdapter
+    model: base
+    label: "Whisper Base (local)"
+    description: "74M params. Fast, decent accuracy."
+    requires_key: null
+    estimated_wer: 0.14
+    speed_rtf: 0.05
+
+  - id: local_whisper_small
+    provider: local
+    adapter: LocalWhisperAdapter
+    model: small
+    label: "Whisper Small (local)"
+    description: "244M params. Good balance of speed and accuracy."
+    requires_key: null
+    estimated_wer: 0.10
+    speed_rtf: 0.12
+
+  - id: local_whisper_medium
+    provider: local
+    adapter: LocalWhisperAdapter
+    model: medium
+    label: "Whisper Medium (local) ★ default"
+    description: "769M params. High accuracy for most use cases."
+    requires_key: null
+    estimated_wer: 0.07
+    speed_rtf: 0.45
+    default: true
+
+  - id: local_whisper_large_v3
+    provider: local
+    adapter: LocalWhisperAdapter
+    model: large-v3
+    label: "Whisper Large-v3 (local)"
+    description: "1.5B params. Best accuracy, slowest."
+    requires_key: null
+    estimated_wer: 0.05
+    speed_rtf: 1.50
+
+  - id: openai_whisper
+    provider: openai
+    adapter: OpenAISttAdapter
+    model: whisper-1
+    label: "OpenAI Whisper API"
+    description: "Cloud Whisper, fast, $0.006/min."
+    requires_key: openai
+    cost_per_minute: 0.0060
+
+  - id: deepgram_nova2
+    provider: deepgram
+    adapter: DeepgramSttAdapter
+    model: nova-2-general
+    label: "Deepgram Nova-2"
+    description: "State-of-art accuracy, $0.0043/min."
+    requires_key: deepgram
+    cost_per_minute: 0.0043
+
+  - id: assemblyai_best
+    provider: assemblyai
+    adapter: AssemblyAISttAdapter
+    model: best
+    label: "AssemblyAI Best"
+    description: "High accuracy with speaker labels, $0.0065/min."
+    requires_key: assemblyai
+    cost_per_minute: 0.0065
+
+embeddings:
+  - id: local_minilm
+    provider: local
+    adapter: SentenceTransformersAdapter
+    model: all-MiniLM-L6-v2
+    label: "MiniLM-L6-v2 (local) ★ default"
+    description: "Fast 384-dim embeddings. Excellent for semantic search."
+    requires_key: null
+    dims: 384
+    default: true
+
+  - id: local_mpnet
+    provider: local
+    adapter: SentenceTransformersAdapter
+    model: all-mpnet-base-v2
+    label: "MPNet-base-v2 (local)"
+    description: "768-dim embeddings. Higher quality, slower."
+    requires_key: null
+    dims: 768
+
+  - id: local_nomic
+    provider: local
+    adapter: OllamaEmbedAdapter
+    model: nomic-embed-text
+    label: "nomic-embed-text (Ollama)"
+    description: "768-dim via Ollama. Requires Ollama running."
+    requires_key: null
+    dims: 768
+
+llm:
+  - id: local_qwen25_7b
+    provider: local
+    adapter: OllamaChatAdapter
+    model: qwen2.5:7b-instruct
+    label: "Qwen2.5-7B (Ollama) ★ default"
+    description: "High-quality 7B model. Good for summarization + insights."
+    requires_key: null
+    context_window: 32768
+    default: true
+
+  - id: local_llama32_3b
+    provider: local
+    adapter: OllamaChatAdapter
+    model: llama3.2:3b-instruct-q4_K_M
+    label: "Llama3.2-3B (Ollama, fast)"
+    description: "Lighter model for faster inference."
+    requires_key: null
+    context_window: 128000
+
+  - id: openai_gpt4o_mini
+    provider: openai
+    adapter: OpenAIChatAdapter
+    model: gpt-4o-mini
+    label: "GPT-4o mini"
+    description: "Fast, cheap, good quality. $0.00015/1K in, $0.0006/1K out."
+    requires_key: openai
+    context_window: 128000
+    cost_per_1k_input: 0.000150
+    cost_per_1k_output: 0.000600
+
+  - id: openai_gpt4o
+    provider: openai
+    adapter: OpenAIChatAdapter
+    model: gpt-4o
+    label: "GPT-4o"
+    description: "Best quality. $0.0025/1K in, $0.01/1K out."
+    requires_key: openai
+    context_window: 128000
+    cost_per_1k_input: 0.002500
+    cost_per_1k_output: 0.010000
+
+safety:
+  - id: stub
+    provider: stub
+    adapter: SafetyAdapterStub
+    model: stub-v1
+    label: "Stub (no API key) ★ default"
+    description: "Always returns zero-score for all categories. No API call needed."
+    requires_key: null
+    default: true
+
+  - id: openai_moderation
+    provider: openai
+    adapter: OpenAIModerationAdapter
+    model: omni-moderation-latest
+    label: "OpenAI Moderation"
+    description: "Real moderation with 6 categories. Free API."
+    requires_key: openai
+
+diarization:
+  - id: local_pyannote
+    provider: local
+    adapter: PyannoteAdapter
+    model: pyannote/speaker-diarization-3.1
+    label: "pyannote.audio 3.1 (local)"
+    description: "State-of-art diarization. Requires HF token + license acceptance."
+    requires_hf_token: true
+    optional: true
+    default: true
