@@ -54,22 +54,22 @@ export default function RunDetailPage({
 
   const { stages: liveStages, runStatus } = useRunProgress(isActive ? runId : null);
 
-  // For finished runs, use historical stages from the DB; for live runs use SSE stages
-  const stages: StageProgress[] = isActive
-    ? liveStages
-    : (liveStages.length > 0 ? liveStages : historicalStages);
+  // Merge historical (DB snapshot) with live SSE events — SSE wins on conflicts
+  const stages: StageProgress[] = (() => {
+    const base = historicalStages;
+    if (liveStages.length === 0) return base;
+    const map = new Map<string, StageProgress>(base.map((s) => [s.stageName, s]));
+    for (const s of liveStages) map.set(s.stageName, s);
+    return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
+  })();
 
   useEffect(() => {
     loadRun();
   }, [runId]);
 
-  // Load historical stage data from DB for runs that are already done
+  // Load historical stage data from DB — always load so we show past stages even mid-run
   useEffect(() => {
     if (!run) return;
-    const isDone = run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
-    if (!isDone) return;
-    // Only fetch if we don't already have live SSE data for this run
-    if (liveStages.length > 0) return;
     getRunStages(runId)
       .then((events: StageEventOut[]) => {
         const mapped: StageProgress[] = events.map((e) => ({
@@ -84,7 +84,7 @@ export default function RunDetailPage({
         setHistoricalStages(mapped);
       })
       .catch(() => { /* ignore */ });
-  }, [run?.status, runId, liveStages.length]);
+  }, [run?.status, runId]);
 
   // Update run when SSE status changes
   useEffect(() => {

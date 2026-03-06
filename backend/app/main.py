@@ -36,32 +36,46 @@ _worker_task: asyncio.Task | None = None
 
 async def _recover_stale_runs() -> None:
     """
-    On startup, find any runs left in 'running' state by a now-dead worker
-    process and mark them cancelled.  Without this, they block forever and
-    can't be re-processed.
+    On startup, find any runs left in 'running' or 'queued' state by a
+    now-dead worker and re-queue them.
+
+    Because every pipeline stage is idempotent (guarded by
+    _check_stage_already_succeeded), the worker will skip already-finished
+    stages and resume from the last checkpoint automatically — no work is
+    repeated and no progress is lost across a server restart or hot-reload.
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, or_
     from app.core.database import AsyncSessionLocal
     from app.models.db import Run, RunStatus
 
     async with AsyncSessionLocal() as db:
         result = await db.execute(
-            select(Run).where(Run.status == RunStatus.running)
+            select(Run).where(
+                or_(Run.status == RunStatus.running, Run.status == RunStatus.queued)
+            )
         )
         stale = result.scalars().all()
         if stale:
             for run in stale:
-                run.status = RunStatus.cancelled
-                run.finished_at = datetime.now(timezone.utc)
+                prev_status = run.status.value
+                # Reset to queued so the worker picks it up and resumes
+                # from the last completed stage (idempotency handles the rest)
+                run.status = RunStatus.queued
+                run.started_at = None
+                run.finished_at = None
                 run.lock_token = None
                 run.cancel_requested = False
-                run.error_message = (
-                    "Run cancelled automatically — the worker process was killed "
-                    "(server restart or crash).  Please start a new run."
+                run.error_message = None
+                logger.warning(
+                    "Stale run %s (was %s) → re-queued for resume after server restart",
+                    run.id,
+                    prev_status,
                 )
-                logger.warning("Stale run %s → cancelled (was left running by dead worker)", run.id)
             await db.commit()
-            logger.info("Recovered %d stale run(s) on startup", len(stale))
+            logger.info(
+                "Re-queued %d stale run(s) on startup — pipeline will resume from last checkpoint",
+                len(stale),
+            )
         else:
             logger.debug("No stale runs found on startup")
 
@@ -77,9 +91,9 @@ async def lifespan(app: FastAPI):
     logger.info("Database initialized")
 
     # ── Stale-run recovery ──────────────────────────────────────────────────
-    # Any run left in "running" state from a previous process is a zombie —
-    # no worker will ever finish it.  Mark them cancelled so the UI and
-    # subsequent logic see a clean terminal state.
+    # Runs left in "running" or "queued" state from a previous process are
+    # re-queued rather than cancelled.  Each pipeline stage is idempotent so
+    # the worker resumes from the last completed checkpoint automatically.
     await _recover_stale_runs()
 
     # Ensure artifact directory exists

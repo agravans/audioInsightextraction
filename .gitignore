@@ -22,6 +22,7 @@ htmlcov/
 # Database
 *.db
 *.sqlite3
+data/
 
 # Artifacts (generated, large)
 artifacts/

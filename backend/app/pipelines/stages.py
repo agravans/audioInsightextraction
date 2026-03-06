@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from app.adapters.base import BaseDiarizationAdapter, BaseEmbedAdapter, BaseLlmAdapter, BaseSafetyAdapter, BaseSttAdapter, zero_categories
+from app.adapters.base import BaseDiarizationAdapter, BaseEmbedAdapter, BaseLlmAdapter, BaseSafetyAdapter, BaseSttAdapter, DiarizationSegment, zero_categories
 from app.models.db import ArtifactType
 from app.services.artifact_registry import ArtifactRegistry, get_artifact_path, get_run_artifacts_dir
 from app.services.cost_service import CostLedger
@@ -411,22 +411,16 @@ async def stage_asr_transcribe(
 async def stage_stitch_speakers(
     ctx: "PipelineContext",
     transcript_rows: list[dict],
-    diar_adapter: Optional[BaseDiarizationAdapter],
-    audio_path: str,
+    diar_segs: list[DiarizationSegment],
+    diar_error: Optional[str] = None,
 ) -> list[dict]:
-    """Combine transcript segments with diarization to produce utterances.jsonl."""
-    ev = await ctx.emitter.start("stitch_speakers", "Stitching speakers ...")
+    """Combine transcript segments with pre-computed diarization to produce utterances.jsonl.
 
-    diar_segs = []
-    diar_error: Optional[str] = None
-    if diar_adapter is not None:
-        try:
-            diar_segs = await diar_adapter.diarize(Path(audio_path))
-            logger.info("Diarization produced %d segments", len(diar_segs))
-        except Exception as e:
-            diar_error = str(e)
-            logger.warning("Diarization failed: %s — all utterances will be SPEAKER_00", e)
-            diar_segs = []
+    Diarization is now run in parallel with ASR by the pipeline runner and the
+    resulting segments are passed in directly, so this stage only performs the
+    time-interval alignment and JSONL serialisation.
+    """
+    ev = await ctx.emitter.start("stitch_speakers", "Stitching speakers ...")
 
     # Assign speakers to transcript segments
     utterances = []

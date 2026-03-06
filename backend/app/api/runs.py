@@ -389,10 +389,38 @@ async def stream_artifact(
 
 @router.get("/{run_id}/events/stream")
 async def run_events_stream(run_id: str, db: AsyncSession = Depends(get_db)):
-    """Server-Sent Events stream for run progress."""
-    await _get_run_or_404(run_id, db)
+    """Server-Sent Events stream for run progress.
+
+    Replays all historical stage events first so clients that connect
+    mid-run see the full timeline immediately.
+    """
+    import json as _json
+    run = await _get_run_or_404(run_id, db)
+
+    # Snapshot of past events taken BEFORE subscribing to avoid races
+    past_result = await db.execute(
+        select(StageEvent).where(StageEvent.run_id == run_id).order_by(StageEvent.seq)
+    )
+    past_events = past_result.scalars().all()
 
     async def event_generator():
+        # Replay historical events so new clients get the full picture
+        for ev in past_events:
+            evt_type = "stage_start" if ev.status == "started" else "stage_end"
+            payload = {
+                "event_type": evt_type,
+                "run_id": run_id,
+                "stage_name": ev.stage_name,
+                "status": ev.status.value if hasattr(ev.status, "value") else str(ev.status),
+                "message": ev.message,
+                "metrics": ev.metrics,
+                "cost_usd": ev.cost_usd,
+                "duration_sec": ev.duration_sec,
+                "seq": ev.seq,
+            }
+            yield f"event: {evt_type}\ndata: {_json.dumps(payload)}\n\n"
+
+        # Stream future events via SSE manager
         async for chunk in sse_manager.subscribe(run_id):
             yield chunk
 

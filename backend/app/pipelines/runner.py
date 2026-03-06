@@ -1,6 +1,7 @@
 """PipelineRunner — orchestrates all stages with idempotency and cancel checks."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -166,24 +167,64 @@ class PipelineRunner:
                                     {"path": str(p), "t0": seg["t0"], "t1": seg["t1"]}
                                 )
 
-                # ── Stage 5: ASR ──────────────────────────────────────────────
+                # ── Stages 5 + 6: ASR and Diarization run in parallel ─────────
+                # Transcription (faster-whisper) and speaker diarization
+                # (pyannote) both read from audio_clean_path independently.
+                # Firing them concurrently halves the combined wall-clock time.
                 transcript_rows: list[dict] = []
-                if not await _check_stage_already_succeeded(db, self.run_id, "asr_transcribe"):
-                    await self._check_cancel(db)
-                    transcript_rows = await stage_asr_transcribe(
-                        ctx, segments_for_asr, stt_adapter, self.ledger, vad_metrics
-                    )
-                else:
+                diar_segs: list = []
+                diar_error: Optional[str] = None
+
+                asr_done = await _check_stage_already_succeeded(
+                    db, self.run_id, "asr_transcribe"
+                )
+                stitch_done = await _check_stage_already_succeeded(
+                    db, self.run_id, "stitch_speakers"
+                )
+
+                if asr_done:
                     transcript_rows = await registry.read_jsonl_artifact(
                         self.run_id, ArtifactType.transcript
                     )
 
-                # ── Stage 6: Stitch + diarization ─────────────────────────────
-                utterances: list[dict] = []
-                if not await _check_stage_already_succeeded(db, self.run_id, "stitch_speakers"):
+                if not stitch_done:
                     await self._check_cancel(db)
+
+                    # Build concurrent task list
+                    async def _run_asr():
+                        return await stage_asr_transcribe(
+                            ctx, segments_for_asr, stt_adapter, self.ledger, vad_metrics
+                        )
+
+                    async def _run_diar():
+                        if diar_adapter is None:
+                            return []
+                        return await diar_adapter.diarize(Path(audio_clean_path))
+
+                    tasks = {}
+                    if not asr_done:
+                        tasks["asr"] = _run_asr()
+                    tasks["diar"] = _run_diar()
+
+                    results = await asyncio.gather(*tasks.values(), return_exceptions=True)
+                    for key, result in zip(tasks.keys(), results):
+                        if key == "asr":
+                            if isinstance(result, BaseException):
+                                raise result
+                            transcript_rows = result
+                        elif key == "diar":
+                            if isinstance(result, BaseException):
+                                diar_error = str(result)
+                                logger.warning(
+                                    "Diarization prefetch failed: %s — SPEAKER_00 fallback",
+                                    result,
+                                )
+                                diar_segs = []
+                            else:
+                                diar_segs = result
+
                     utterances = await stage_stitch_speakers(
-                        ctx, transcript_rows, diar_adapter, audio_clean_path
+                        ctx, transcript_rows, diar_segs, diar_error
                     )
                 else:
                     utterances = await registry.read_jsonl_artifact(

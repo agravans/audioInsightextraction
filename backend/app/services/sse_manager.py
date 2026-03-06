@@ -43,7 +43,7 @@ class SseManager:
             seq=seq if seq is not None else self._next_seq(run_id),
             timestamp=datetime.now(timezone.utc).isoformat(),
         )
-        payload = f"data: {event.model_dump_json()}\n\n"
+        payload = f"event: {event_type}\ndata: {event.model_dump_json()}\n\n"
         for q in list(self._queues[run_id]):
             try:
                 q.put_nowait(payload)

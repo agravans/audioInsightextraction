@@ -30,11 +30,25 @@ class PyannoteAdapter(BaseDiarizationAdapter):
     def provider(self) -> str:
         return "local"
 
+    @staticmethod
+    def _best_device() -> str:
+        """Return 'cuda', 'mps', or 'cpu' — whichever is available."""
+        try:
+            import torch
+            if torch.cuda.is_available():
+                return "cuda"
+            if torch.backends.mps.is_available():
+                return "mps"
+        except Exception:
+            pass
+        return "cpu"
+
     def _load_pipeline(self):
         if self._pipeline is None:
             try:
-                from pyannote.audio import Pipeline
                 import os
+                import torch
+                from pyannote.audio import Pipeline
 
                 # Set ALL known HuggingFace auth env vars — different pyannote/hf_hub
                 # versions look for different ones
@@ -43,8 +57,12 @@ class PyannoteAdapter(BaseDiarizationAdapter):
                     os.environ["HUGGING_FACE_HUB_TOKEN"] = self._hf_token
                     os.environ["HUGGINGFACE_HUB_TOKEN"] = self._hf_token
 
-                logger.info("Loading pyannote diarization pipeline (token=%s…)…",
-                            self._hf_token[:12] if self._hf_token else "NONE")
+                device = self._best_device()
+                logger.info(
+                    "Loading pyannote diarization pipeline (token=%s…, device=%s)…",
+                    self._hf_token[:12] if self._hf_token else "NONE",
+                    device,
+                )
 
                 # use_auth_token is deprecated in huggingface_hub >=0.23;
                 # use `token=` instead. Pass both for maximum compat.
@@ -68,8 +86,13 @@ class PyannoteAdapter(BaseDiarizationAdapter):
                         "  2) https://huggingface.co/pyannote/segmentation-3.0\n"
                         "Then restart the backend."
                     )
+
+                # Move model to best available device (GPU if present, else CPU)
+                pipeline.to(torch.device(device))
+                logger.info(
+                    "pyannote/speaker-diarization-3.1 pipeline loaded OK on %s", device
+                )
                 self._pipeline = pipeline
-                logger.info("pyannote/speaker-diarization-3.1 pipeline loaded OK")
             except ImportError:
                 raise RuntimeError(
                     "pyannote.audio not installed. Run: pip install 'pyannote.audio>=3.1'"
@@ -102,7 +125,10 @@ class PyannoteAdapter(BaseDiarizationAdapter):
                 ))
             return segments
 
-        return await asyncio.get_event_loop().run_in_executor(None, _run)
+        # Run in thread-pool so the async event loop is never blocked during
+        # CPU/GPU-intensive diarization. get_running_loop() is the correct
+        # modern API (get_event_loop() is deprecated inside async context).
+        return await asyncio.get_running_loop().run_in_executor(None, _run)
 
 
 class NoDiarizationAdapter(BaseDiarizationAdapter):

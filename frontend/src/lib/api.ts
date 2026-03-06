@@ -401,7 +401,7 @@ export async function getConfigs(): Promise<ConfigsResponse> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 export function getRunSSEUrl(runId: string): string {
-  return `${API_BASE}/runs/${runId}/events`;
+  return `${API_BASE}/runs/${runId}/events/stream`;
 }
 
 export function formatDuration(sec: number): string {
