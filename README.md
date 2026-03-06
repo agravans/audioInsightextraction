@@ -7,7 +7,7 @@ A full-stack application that ingests any YouTube video (or uploaded audio/video
 ## Demo
 
 **Example video used for testing:**
-[The Subtle Art of Not Giving a F*ck — summary (YouTube)](https://www.youtube.com/watch?v=sXCKgEl9hBo&t=53s)
+[Naval on AI](https://www.youtube.com/watch?v=sXCKgEl9hBo&t=53s)
 
 Paste the URL into the New Run form, select **Profile A (100% Local)**, and the pipeline will:
 1. Download the video via `yt-dlp`
